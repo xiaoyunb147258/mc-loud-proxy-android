@@ -81,7 +81,7 @@ public class ProxyService extends Service {
             server = HttpServer.create(new InetSocketAddress(port), 0);
             pool = Executors.newCachedThreadPool();
             server.setExecutor(pool);
-            server.createContext("/", this::handle);
+            server.createContext("/", ex -> { try { handle(ex); } catch (Exception e) { try { sendJson(ex, 500, "{\"error\":{\"message\":\"" + escape(e.getMessage()) + "\"}}"); } catch (Exception ignored) { } } });
             server.start();
             running = true;
             keepAlive();
