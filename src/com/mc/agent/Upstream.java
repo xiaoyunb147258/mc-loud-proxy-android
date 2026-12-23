@@ -3,6 +3,7 @@ package com.mc.agent;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.util.ArrayList;
@@ -48,7 +49,7 @@ public final class Upstream {
             }
             byte[] b = body.getBytes("UTF-8");
             c.setFixedLengthStreamingMode(b.length);
-            OutputStream0.write(c.getOutputStream(), b);
+            OutputStream os0 = c.getOutputStream(); os0.write(b); os0.flush(); os0.close();
             r.code = c.getResponseCode();
             InputStream is = r.code >= 400 ? c.getErrorStream() : c.getInputStream();
             r.body = is == null ? "" : readAll(is);

@@ -134,7 +134,7 @@ public class ProxyService extends Service {
     }
 
     /** 所有请求的处理入口。 */
-    private void handle(HttpExchange ex) {
+    private void handle(HttpExchange ex) throws Exception {
         try {
             String path = ex.getRequestURI().getPath();
             String method = ex.getRequestMethod();
@@ -193,7 +193,7 @@ public class ProxyService extends Service {
         }
     }
 
-    private void handleAdminToken(HttpExchange ex) throws IOException {
+    private void handleAdminToken(HttpExchange ex) throws Exception {
         String admin = Store2.adminToken();
         if (admin.isEmpty() || !admin.equals(ex.getRequestHeaders().getFirst("x-admin-token"))) {
             sendJson(ex, 403, "{\"error\":{\"message\":\"forbidden\"}}");
@@ -208,7 +208,7 @@ public class ProxyService extends Service {
         sendJson(ex, 200, "{\"ok\":true}");
     }
 
-    private void handleSetup(HttpExchange ex, String path, String method) throws IOException {
+    private void handleSetup(HttpExchange ex, String path, String method) throws Exception {
         boolean loopback = isLoopback(ex);
         if (path.equals("/setup") && "GET".equals(method)) {
             String html = Assets.read(this, "web/index.html");
@@ -279,7 +279,7 @@ public class ProxyService extends Service {
         return a.equals("127.0.0.1") || a.equals("0:0:0:0:0:0:0:1") || a.equals("::1");
     }
 
-    private String modelsJson() {
+    private String modelsJson() throws Exception {
         JSONObject out = new JSONObject();
         JSONArray arr = new JSONArray();
         List<String> codes = Upstream.modelCodes(Store2.authorization());
@@ -293,7 +293,7 @@ public class ProxyService extends Service {
         return out.toString();
     }
 
-    private void handleChat(HttpExchange ex) throws IOException {
+    private void handleChat(HttpExchange ex) throws Exception {
         JSONObject in = readJson(ex);
         String model = in.optString("model", Store2.model());
         JSONArray messages = in.optJSONArray("messages");
@@ -409,7 +409,7 @@ public class ProxyService extends Service {
         return p;
     }
 
-    private void sendSse(HttpExchange ex, String model, String content, String reasoning) throws IOException {
+    private void sendSse(HttpExchange ex, String model, String content, String reasoning) throws Exception {
         ex.getResponseHeaders().set("Content-Type", "text/event-stream; charset=utf-8");
         ex.getResponseHeaders().set("Cache-Control", "no-cache");
         ex.sendResponseHeaders(200, 0);
