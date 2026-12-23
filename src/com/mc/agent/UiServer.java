@@ -23,7 +23,22 @@ public final class UiServer {
             http.start(8788, "127.0.0.1");
         } catch (Exception e) {
             http = null;
+            // 8788 被占用时换一个端口重试（页面以 127.0.0.1 为 base，端口需在页面里知道）
+            try {
+                http = new TinyHttp(new TinyHttp.Handler() {
+                    public void handle(TinyHttp.Req req, TinyHttp.Res res) throws Exception {
+                        serve(req, res);
+                    }
+                });
+                http.start(8789, "127.0.0.1");
+            } catch (Exception e2) {
+                http = null;
+            }
         }
+    }
+
+    public static synchronized int port() {
+        return http == null ? 0 : 8788;
     }
 
     public static synchronized void stop() {
@@ -38,7 +53,9 @@ public final class UiServer {
         String m = req.method;
 
         if (path.equals("/ui") || path.equals("/")) {
-            res.send(200, "text/html; charset=utf-8", Assets.read(appCtx, "web/index.html"));
+            String html = Assets.read(appCtx, "web/index.html");
+            if (html == null || html.isEmpty()) html = "<h1>UI 资源缺失</h1>";
+            res.send(200, "text/html; charset=utf-8", html);
             return;
         }
         if (path.equals("/app/state") && "GET".equals(m)) {
