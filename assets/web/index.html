@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="zh">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>MC Proxy</title>
+<style>
+  body{margin:0;padding:12px;font-family:-apple-system,"Segoe UI",Roboto,sans-serif;background:#f5f6f8;color:#1f2329}
+  .card{background:#fff;border-radius:12px;padding:14px;margin-bottom:12px;box-shadow:0 1px 3px rgba(0,0,0,.07)}
+  h2{margin:0 0 12px;font-size:17px}
+  .row{display:flex;align-items:center;justify-content:space-between;margin:10px 0;gap:8px}
+  .grow{flex:1;min-width:0}
+  .addr{font-family:ui-monospace,Menlo,monospace;font-size:13px;word-break:break-all;background:#f0f2f5;padding:8px;border-radius:8px}
+  .label{font-size:13px;color:#666;display:block;margin-bottom:4px}
+  input{border:1px solid #d0d5dd;border-radius:8px;padding:9px;font-size:14px;width:100%;box-sizing:border-box;margin-bottom:8px}
+  button{border:none;border-radius:8px;padding:9px 12px;font-size:14px;background:#1677ff;color:#fff;flex:none}
+  button.gray{background:#8a8f98}button.red{background:#e5484d}button.ghost{background:#f0f2f5;color:#1f2329}
+  .muted{color:#8a8f98;font-size:12px}
+  .ok{color:#1a7f37}.bad{color:#c0392b}
+  .sw{position:relative;width:44px;height:24px;background:#ccc;border-radius:12px;transition:.2s;flex:none}
+  .sw:after{content:"";position:absolute;width:20px;height:20px;background:#fff;border-radius:50%;top:2px;left:2px;transition:.2s}
+  .sw.on{background:#1677ff}.sw.on:after{left:22px}
+</style>
+
+<div class="card">
+  <h2>MC Proxy 网关</h2>
+  <div class="row">
+    <span id="status" class="muted">读取中…</span>
+    <button id="toggle">启动网关</button>
+  </div>
+  <div class="row">
+    <div class="grow"><span class="label">本机地址（OpenAI 兼容）</span><div class="addr" id="local">-</div></div>
+    <button class="ghost" id="copyLocal">复制</button>
+  </div>
+  <div class="row">
+    <div class="grow"><span class="label">局域网地址</span><div class="addr" id="lan">-</div></div>
+    <button class="ghost" id="copyLan">复制</button>
+  </div>
+  <div class="row">
+    <button id="login">网页登录</button>
+    <button class="gray" id="setup">打开设置页</button>
+  </div>
+</div>
+
+<div class="card" id="settings">
+  <h2>设置</h2>
+  <div class="row"><span>悬浮窗保护</span><span id="ov" class="muted">-</span><button class="gray" id="overlayBtn">去开启</button></div>
+  <div class="row"><span>后台耗电保护</span><span id="bt" class="muted">-</span><button class="gray" id="batteryBtn">去关闭</button></div>
+  <div class="row"><span class="muted">模型</span><span id="model" class="muted">-</span></div>
+  <div class="row"><span class="muted">账号</span><span id="acct" class="muted">-</span></div>
+  <div class="row"><span class="muted">令牌</span><span id="tok" class="muted">-</span></div>
+  <div class="row"><span class="muted">API Key（掩码）</span><span id="key" class="muted">-</span></div>
+  <div class="muted">更多配置（改端口、生成 API Key、管理令牌）请点“打开设置页”。</div>
+</div>
+
+<script>
+var API = location.origin;
+function $(i){return document.getElementById(i)}
+function copy(t){
+  if(!t||t==='-') return;
+  try{ if(window.NB){ window.NB.copyText(t); } else { navigator.clipboard.writeText(t); } }catch(e){}
+  if(window.NB) window.NB.toast('已复制'); 
+}
+function refresh(){
+  fetch(API+'/app/state').then(r=>r.json()).then(s=>{
+    $('status').textContent = s.running ? '运行中' : '未启动';
+    $('status').className = s.running ? 'ok' : 'muted';
+    $('toggle').textContent = s.running ? '停止网关' : '启动网关';
+    $('local').textContent = s.local + '/v1';
+    $('lan').textContent = s.lan ? (s.lan + '/v1') : '（未连接 WiFi / 无局域网）';
+    $('ov').textContent = s.overlay ? '已开启' : '未开启';
+    $('ov').className = s.overlay ? 'ok' : 'bad';
+    $('bt').textContent = s.battery ? '已关闭（忽略电池优化）' : '未关闭';
+    $('bt').className = s.battery ? 'ok' : 'bad';
+    $('model').textContent = s.model || '-';
+    $('acct').textContent = s.account || '-';
+    $('tok').textContent = s.tokenConfigured ? '已配置' : '未配置';
+    $('tok').className = s.tokenConfigured ? 'ok' : 'bad';
+    $('key').textContent = s.apiKey || '（未设置）';
+  }).catch(e=>{});
+}
+$('toggle').onclick=function(){
+  this.textContent='请稍候…';
+  fetch(API+'/app/toggle',{method:'POST'}).then(()=>setTimeout(refresh,600)).catch(()=>refresh());
+};
+$('copyLocal').onclick=function(){copy($('local').textContent)};
+$('copyLan').onclick=function(){ if($('lan').textContent.indexOf('http')===0) copy($('lan').textContent); else if(window.NB) window.NB.toast('无局域网地址'); };
+$('login').onclick=function(){ if(window.NB) window.NB.openLogin(); };
+$('setup').onclick=function(){ if(window.NB) window.NB.openSetup(); };
+$('overlayBtn').onclick=function(){
+  if(window.NB) window.NB.openOverlaySettings(); else fetch(API+'/overlay',{method:'POST'});
+  setTimeout(refresh,1500);
+};
+$('batteryBtn').onclick=function(){
+  if(window.NB) window.NB.openBatterySettings(); else fetch(API+'/battery',{method:'POST'});
+  setTimeout(refresh,1500);
+};
+setInterval(refresh,2000);
+refresh();
+</script>
+</html>
