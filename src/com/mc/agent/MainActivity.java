@@ -14,10 +14,11 @@ import android.webkit.JavascriptInterface;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
+import org.json.JSONObject;
 
 /**
- * 主界面：UI 直接来自 assets/web/index.html（loadDataWithBaseURL，不依赖任何本地端口），
- * 原生交互通过 NB 桥接或 UiServer(8788) 的 /app/* 接口完成。
+ * 主界面：UI 来自 assets/web/index.html（loadDataWithBaseURL），所有交互走 NB JavaScript 桥
+ * 直接调用原生（不依赖任何本地端口，避免白屏/按钮无响应）。
  */
 public class MainActivity extends Activity {
     private static final String TAG = "McProxy";
@@ -27,11 +28,6 @@ public class MainActivity extends Activity {
     protected void onCreate(Bundle b) {
         super.onCreate(b);
         Store2.init(this);
-        try {
-            UiServer.start(this);
-        } catch (Throwable t) {
-            Log.e(TAG, "UiServer start failed", t);
-        }
 
         wv = new WebView(this);
         WebSettings s = wv.getSettings();
@@ -46,7 +42,6 @@ public class MainActivity extends Activity {
         wv.setBackgroundColor(0xFFFFFFFF);
         wv.addJavascriptInterface(new Bridge(), "NB");
         wv.setWebViewClient(new WebViewClient() {
-            @Override public void onPageFinished(WebView v, String url) { }
             @Override public boolean shouldOverrideUrlLoading(WebView v, String url) {
                 if (url == null) return false;
                 if (url.startsWith("http://127.0.0.1:") || url.startsWith("file:")) return false;
@@ -60,17 +55,40 @@ public class MainActivity extends Activity {
         if (html == null || html.isEmpty()) {
             wv.loadDataWithBaseURL("http://127.0.0.1/", "<h1>UI 资源缺失</h1>", "text/html", "utf-8", null);
         } else {
-            // 用 http://127.0.0.1/ 作为 base，页面里的 fetch('/app/state') 会打到 UiServer 的 8788
             wv.loadDataWithBaseURL("http://127.0.0.1/", html, "text/html", "utf-8", null);
         }
     }
 
-    @Override protected void onDestroy() {
-        try { UiServer.stop(); } catch (Throwable ignored) { }
-        super.onDestroy();
+    @Override public void onResume() {
+        super.onResume();
+        Store2.init(this);
     }
 
+    /** 状态 JSON，供 JS 调用。 */
     public class Bridge {
+        @JavascriptInterface public String state() {
+            JSONObject o = new JSONObject();
+            try {
+                String port = String.valueOf(Store2.port());
+                o.put("running", ProxyService.isRunning());
+                o.put("local", NetUtil.loopback(port));
+                o.put("lan", NetUtil.lanUrl(MainActivity.this, port));
+                o.put("port", port);
+                o.put("model", Store2.model());
+                o.put("account", Store2.account());
+                o.put("tokenConfigured", !Store2.authorization().isEmpty());
+                o.put("apiKey", mask(Store2.apiKey()));
+                o.put("overlay", canOverlay(MainActivity.this));
+                o.put("battery", ignoreBattery(MainActivity.this));
+            } catch (Exception ignored) { }
+            return o.toString();
+        }
+
+        @JavascriptInterface public void toggle() {
+            if (ProxyService.isRunning()) ProxyService.stop(MainActivity.this);
+            else ProxyService.start(MainActivity.this);
+        }
+
         @JavascriptInterface public void openLogin() {
             try { startActivity(new Intent(MainActivity.this, LoginActivity.class)); } catch (Exception ignored) { }
         }
@@ -94,14 +112,13 @@ public class MainActivity extends Activity {
             try { startActivity(new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)); } catch (Exception ignored) { }
         }
         @JavascriptInterface public void openAppDetails() {
-            try {
-                startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + getPackageName())));
-            } catch (Exception ignored) { }
+            try { startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + getPackageName()))); } catch (Exception ignored) { }
         }
         @JavascriptInterface public void copyText(String t) {
             try {
                 ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
                 cm.setPrimaryClip(ClipData.newPlainText("mcproxy", t));
+                toast("已复制");
             } catch (Exception ignored) { }
         }
         @JavascriptInterface public void toast(String t) {
@@ -109,5 +126,19 @@ public class MainActivity extends Activity {
                 android.widget.Toast.makeText(MainActivity.this, t, android.widget.Toast.LENGTH_SHORT).show();
             } });
         }
+    }
+
+    private static boolean canOverlay(Context c) {
+        try { return Settings.canDrawOverlays(c); } catch (Exception e) { return false; }
+    }
+    private static boolean ignoreBattery(Context c) {
+        try {
+            android.os.PowerManager pm = (android.os.PowerManager) c.getSystemService(Context.POWER_SERVICE);
+            return Build.VERSION.SDK_INT >= 23 && pm.isIgnoringBatteryOptimizations(c.getPackageName());
+        } catch (Exception e) { return false; }
+    }
+    private static String mask(String k) {
+        if (k == null || k.isEmpty()) return "";
+        return k.length() <= 8 ? k.substring(0, 1) + "***" : k.substring(0, 4) + "…" + k.substring(k.length() - 4);
     }
 }

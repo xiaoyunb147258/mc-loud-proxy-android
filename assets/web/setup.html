@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="zh">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>设置</title>
+<style>
+  body{margin:0;padding:12px;font-family:-apple-system,"Segoe UI",Roboto,sans-serif;background:#f5f6f8;color:#1f2329}
+  .card{background:#fff;border-radius:12px;padding:14px;margin-bottom:12px;box-shadow:0 1px 3px rgba(0,0,0,.07)}
+  h2{margin:0 0 12px;font-size:17px}
+  .row{display:flex;align-items:center;justify-content:space-between;margin:10px 0;gap:8px;flex-wrap:wrap}
+  .label{font-size:13px;color:#666;display:block;margin-bottom:4px}
+  textarea,input{border:1px solid #d0d5dd;border-radius:8px;padding:9px;font-size:14px;width:100%;box-sizing:border-box}
+  textarea{min-height:80px;font-family:ui-monospace,Menlo,monospace;font-size:12px}
+  button{border:none;border-radius:8px;padding:9px 12px;font-size:14px;background:#1677ff;color:#fff;flex:none}
+  button.gray{background:#8a8f98}button.ghost{background:#f0f2f5;color:#1f2329}
+  .muted{color:#8a8f98;font-size:12px}
+  .ok{color:#1a7f37}.bad{color:#c0392b}
+  .kv{display:flex;justify-content:space-between;padding:6px 0;border-bottom:1px solid #f0f2f5;font-size:13px}
+</style>
+
+<div class="card">
+  <h2>状态</h2>
+  <div class="kv"><span>版本</span><span id="ver">-</span></div>
+  <div class="kv"><span>监听</span><span id="hp">-</span></div>
+  <div class="kv"><span>账号</span><span id="acct">-</span></div>
+  <div class="kv"><span>令牌</span><span id="tok">-</span></div>
+  <div class="kv"><span>模型</span><span id="model">-</span></div>
+  <div class="kv"><span>API Key</span><span id="key">-</span></div>
+  <div class="kv"><span>adminToken</span><span id="adm">-</span></div>
+</div>
+
+<div class="card">
+  <h2>上游令牌（登录后自动写入，也可手动粘贴）</h2>
+  <div class="muted" style="margin-bottom:6px">把任意包含 Basic 串或登录响应 JSON 的整段文本粘进来即可</div>
+  <textarea id="raw" placeholder="Basic xxxxxxxx / {&quot;token&quot;:&quot;...&quot;}"></textarea>
+  <div class="row">
+    <button id="saveTok">保存令牌</button>
+    <button class="ghost" id="pasteTok">从剪贴板粘贴</button>
+  </div>
+</div>
+
+<div class="card">
+  <h2>访问密钥 apiKey</h2>
+  <div class="muted" style="margin-bottom:6px">设置后 OpenAI 接口需要 Authorization: Bearer &lt;apiKey&gt;（本机回环免校验），留空 = 不校验</div>
+  <input id="apiKey" placeholder="留空表示不设置">
+  <div class="row">
+    <button id="saveKey">保存 apiKey</button>
+    <button class="ghost" id="genKey">生成随机</button>
+    <button class="red ghost" id="clearKey" style="color:#c0392b">清空</button>
+  </div>
+</div>
+
+<div class="card">
+  <h2>运行参数</h2>
+  <div class="label">默认模型</div>
+  <input id="modelIn" placeholder="huoshan_deepseek_v4_1_flash">
+  <div class="label">端口（改动需重启网关）</div>
+  <input id="portIn" placeholder="8787" inputmode="numeric">
+  <div class="label">管理令牌 adminToken（留空=仅本机可改）</div>
+  <input id="adminIn">
+  <div class="row"><span>forceLlm（强制模型、绕过意图路由）</span><input type="checkbox" id="forceLlm" style="width:auto"></div>
+  <div class="row">
+    <button id="saveCfg">保存设置</button>
+    <button class="ghost" id="reload">重新读取</button>
+  </div>
+</div>
+
+<script>
+function $(i){return document.getElementById(i)}
+function S(){ try{ return JSON.parse(window.NB.state()); }catch(e){ return {}; } }
+function fill(){
+  var s = S();
+  $('ver').textContent = s.version || '-';
+  $('hp').textContent = (s.host || '0.0.0.0') + ':' + (s.port || '8787');
+  $('acct').textContent = s.account || '-';
+  $('tok').textContent = s.authorizationConfigured ? '已配置' : '未配置';
+  $('tok').className = s.authorizationConfigured ? 'ok' : 'bad';
+  $('model').textContent = s.model || '-';
+  $('key').textContent = s.apiKey || '（未设置）';
+  $('adm').textContent = s.adminToken || '（未设置）';
+  $('modelIn').value = s.model || '';
+  $('portIn').value = s.port || 8787;
+  $('adminIn').value = '';
+  $('forceLlm').checked = !!s.forceLlm;
+}
+$('saveTok').onclick = function(){
+  var r = JSON.parse(window.NB.saveToken($('raw').value, ''));
+  if (r.ok) { window.NB.toast('令牌已保存'); $('raw').value=''; fill(); }
+  else window.NB.toast('保存失败: ' + (r.error||''));
+};
+$('pasteTok').onclick = function(){
+  try {
+    var t = window.NB.paste ? window.NB.paste() : '';
+    if (t) $('raw').value = t; else window.NB.toast('剪贴板为空');
+  } catch(e){ window.NB.toast('粘贴失败'); }
+};
+$('saveKey').onclick = function(){
+  var r = JSON.parse(window.NB.saveConfig($('apiKey').value, null, null, null, null, $('forceLlm').checked));
+  if (r.ok) { window.NB.toast('已保存'); fill(); } else window.NB.toast('保存失败');
+};
+$('genKey').onclick = function(){ $('apiKey').value = window.NB.genKey(); window.NB.toast('已生成，请点保存'); };
+$('clearKey').onclick = function(){ $('apiKey').value = ''; window.NB.saveConfig('', null, null, null, null, $('forceLlm').checked); window.NB.toast('已清空'); fill(); };
+$('saveCfg').onclick = function(){
+  var r = JSON.parse(window.NB.saveConfig(null, $('adminIn').value, $('modelIn').value, $('portIn').value, null, $('forceLlm').checked));
+  if (r.ok) { window.NB.toast('已保存（端口改动需重启网关）'); } else window.NB.toast('保存失败');
+  fill();
+};
+$('reload').onclick = fill;
+fill();
+setInterval(fill, 2000);
+</script>
+</html>

@@ -73,17 +73,40 @@ public class LoginActivity extends Activity {
     private void forward(final String payload) {
         new Thread(new Runnable() {
             public void run() {
+                boolean ok = false;
+                // 1) 直接写本地配置（不依赖代理是否运行）
                 try {
-                    Http.Resp r = Http.request("http://127.0.0.1:" + Store2.port() + "/setup", "POST", null, payload, 4000, 8000);
-                    if (r.code == 200) {
-                        runOnUiThread(new Runnable() {
-                            public void run() {
-                                android.widget.Toast.makeText(LoginActivity.this, "令牌已写入代理 ✓", android.widget.Toast.LENGTH_LONG).show();
-                                finish();
-                            }
-                        });
+                    org.json.JSONObject o = new org.json.JSONObject(payload);
+                    String token = o.optString("token", "");
+                    String account = o.optString("account", "");
+                    String authHeader = o.optString("authorization", "");
+                    String auth = Auth.extractBasic(authHeader != null && !authHeader.isEmpty() ? authHeader : "");
+                    if (auth == null && !token.isEmpty()) auth = Auth.fromLogin(account, token, null);
+                    if (auth != null) {
+                        Store2.init(LoginActivity.this);
+                        Store2.set("authorization", auth);
+                        java.util.Map<String, String> p = Auth.splitBasic(auth);
+                        if (p.containsKey("account")) Store2.set("account", p.get("account"));
+                        if (p.containsKey("token")) Store2.set("realToken", p.get("token"));
+                        ok = true;
                     }
                 } catch (Exception ignored) { }
+                // 2) 同时推给代理的 /setup（若代理已在运行，保持一致）
+                try {
+                    Http.Resp r = Http.request("http://127.0.0.1:" + Store2.port() + "/setup", "POST", null, payload, 3000, 5000);
+                    if (r.code == 200) ok = true;
+                } catch (Exception ignored) { }
+                final boolean done = ok;
+                runOnUiThread(new Runnable() {
+                    public void run() {
+                        if (done) {
+                            android.widget.Toast.makeText(LoginActivity.this, "令牌已写入代理 ✓", android.widget.Toast.LENGTH_LONG).show();
+                            finish();
+                        } else {
+                            android.widget.Toast.makeText(LoginActivity.this, "未收到令牌，若已登录可稍后重试", android.widget.Toast.LENGTH_SHORT).show();
+                        }
+                    }
+                });
             }
         }).start();
     }
