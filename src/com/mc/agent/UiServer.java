@@ -1,142 +1,156 @@
 package com.mc.agent;
 
 import android.content.Context;
-import com.sun.net.httpserver.HttpExchange;
-import com.sun.net.httpserver.HttpServer;
-import java.io.ByteArrayOutputStream;
-import java.io.IOException;
-import java.io.InputStream;
-import java.io.OutputStream;
-import java.net.InetSocketAddress;
-import java.net.NetworkInterface;
-import java.nio.charset.StandardCharsets;
-import java.util.Collections;
+import java.util.Map;
 import org.json.JSONObject;
 
-/** 给内嵌 UI 提供本地小接口（固定端口 8788，仅回环）：/ui /app/state /app/toggle /overlay /battery /copy。 */
+/** UI 本地接口（固定 8788，仅回环）：/ui /app/state /app/toggle /overlay /battery /copy /setup-config。 */
 public final class UiServer {
-    private static HttpServer server;
+    private static TinyHttp http;
     private static Context appCtx;
 
     private UiServer() { }
 
     public static synchronized void start(Context c) {
         appCtx = c.getApplicationContext();
-        if (server != null) return;
+        if (http != null) return;
         try {
-            server = HttpServer.create(new InetSocketAddress("127.0.0.1", 8788), 0);
-            server.createContext("/", UiServer::handle);
-            server.start();
+            http = new TinyHttp(new TinyHttp.Handler() {
+                public void handle(TinyHttp.Req req, TinyHttp.Res res) throws Exception {
+                    serve(req, res);
+                }
+            });
+            http.start(8788, "127.0.0.1");
         } catch (Exception e) {
-            server = null;
+            http = null;
         }
     }
 
     public static synchronized void stop() {
-        if (server != null) {
-            try { server.stop(0); } catch (Exception ignored) { }
-            server = null;
+        if (http != null) {
+            try { http.stop(); } catch (Exception ignored) { }
+            http = null;
         }
     }
 
-    private static void handle(HttpExchange ex) {
-        try {
-            String path = ex.getRequestURI().getPath();
-            String method = ex.getRequestMethod();
+    private static void serve(TinyHttp.Req req, TinyHttp.Res res) throws Exception {
+        String path = req.path;
+        String m = req.method;
 
-            if (path.equals("/ui") || path.equals("/")) {
-                send(ex, 200, "text/html; charset=utf-8", Assets.read(appCtx, "web/index.html"));
-                return;
-            }
-            if (path.equals("/app/state") && "GET".equals(method)) {
-                JSONObject o = new JSONObject();
-                String port = String.valueOf(Store2.port());
-                o.put("running", ProxyService.isRunning());
-                o.put("local", NetUtil.loopback(port));
-                o.put("lan", NetUtil.lanUrl(appCtx, port));
-                o.put("port", port);
-                o.put("model", Store2.model());
-                o.put("account", Store2.account());
-                o.put("tokenConfigured", !Store2.authorization().isEmpty());
-                o.put("apiKey", mask(Store2.apiKey()));
-                o.put("overlay", canOverlay(appCtx));
-                o.put("battery", ignoreBattery(appCtx));
-                send(ex, 200, "application/json; charset=utf-8", o.toString());
-                return;
-            }
-            if (path.equals("/app/toggle") && "POST".equals(method)) {
-                if (ProxyService.isRunning()) ProxyService.stop(appCtx);
-                else ProxyService.start(appCtx);
-                JSONObject o = new JSONObject();
-                o.put("running", ProxyService.isRunning());
-                send(ex, 200, "application/json; charset=utf-8", o.toString());
-                return;
-            }
-            if (path.equals("/overlay") && "POST".equals(method)) {
-                try {
-                    android.content.Intent i = new android.content.Intent(
-                            android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                            android.net.Uri.parse("package:" + appCtx.getPackageName()));
-                    i.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
-                    appCtx.startActivity(i);
-                } catch (Exception e) {
-                    try {
-                        android.content.Intent i = new android.content.Intent(
-                                android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                                android.net.Uri.parse("package:" + appCtx.getPackageName()));
-                        i.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
-                        appCtx.startActivity(i);
-                    } catch (Exception ignored) { }
-                }
-                send(ex, 200, "application/json; charset=utf-8", "{\"ok\":true}");
-                return;
-            }
-            if (path.equals("/battery") && "POST".equals(method)) {
-                try {
-                    if (android.os.Build.VERSION.SDK_INT >= 23) {
-                        android.content.Intent i = new android.content.Intent(
-                                android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
-                                android.net.Uri.parse("package:" + appCtx.getPackageName()));
-                        i.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
-                        appCtx.startActivity(i);
-                    } else {
-                        android.content.Intent i = new android.content.Intent(
-                                android.provider.Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS);
-                        i.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
-                        appCtx.startActivity(i);
-                    }
-                } catch (Exception e) {
-                    try {
-                        android.content.Intent i = new android.content.Intent(
-                                android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                                android.net.Uri.parse("package:" + appCtx.getPackageName()));
-                        i.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
-                        appCtx.startActivity(i);
-                    } catch (Exception ignored) { }
-                }
-                send(ex, 200, "application/json; charset=utf-8", "{\"ok\":true}");
-                return;
-            }
-            if (path.equals("/copy") && "POST".equals(method)) {
-                String t = readText(ex);
-                JSONObject o = new JSONObject();
-                try {
-                    android.content.ClipboardManager cm = (android.content.ClipboardManager)
-                            appCtx.getSystemService(Context.CLIPBOARD_SERVICE);
-                    cm.setPrimaryClip(android.content.ClipData.newPlainText("mcproxy", t));
-                    o.put("ok", true);
-                } catch (Exception e) {
-                    o.put("ok", false);
-                }
-                send(ex, 200, "application/json; charset=utf-8", o.toString());
-                return;
-            }
-            send(ex, 404, "application/json; charset=utf-8", "{\"error\":\"not found\"}");
-        } catch (Exception e) {
-            try { send(ex, 500, "application/json; charset=utf-8", "{\"error\":\"internal\"}"); } catch (Exception ignored) { }
-        } finally {
-            try { ex.close(); } catch (Exception ignored) { }
+        if (path.equals("/ui") || path.equals("/")) {
+            res.send(200, "text/html; charset=utf-8", Assets.read(appCtx, "web/index.html"));
+            return;
         }
+        if (path.equals("/app/state") && "GET".equals(m)) {
+            JSONObject o = new JSONObject();
+            String port = String.valueOf(Store2.port());
+            o.put("running", ProxyService.isRunning());
+            o.put("local", NetUtil.loopback(port));
+            o.put("lan", NetUtil.lanUrl(appCtx, port));
+            o.put("port", port);
+            o.put("model", Store2.model());
+            o.put("account", Store2.account());
+            o.put("tokenConfigured", !Store2.authorization().isEmpty());
+            o.put("apiKey", mask(Store2.apiKey()));
+            o.put("overlay", canOverlay(appCtx));
+            o.put("battery", ignoreBattery(appCtx));
+            res.send(200, "application/json; charset=utf-8", o.toString());
+            return;
+        }
+        if (path.equals("/app/toggle") && "POST".equals(m)) {
+            if (ProxyService.isRunning()) ProxyService.stop(appCtx);
+            else ProxyService.start(appCtx);
+            JSONObject o = new JSONObject();
+            o.put("running", ProxyService.isRunning());
+            res.send(200, "application/json; charset=utf-8", o.toString());
+            return;
+        }
+        if (path.equals("/setup/config") && "POST".equals(m)) {
+            JSONObject b = new JSONObject();
+            try { b = new JSONObject(req.bodyText()); } catch (Exception ignored) { }
+            if (b.has("apiKey")) Store2.set("apiKey", b.optString("apiKey"));
+            if (b.has("model")) Store2.set("model", b.optString("model"));
+            if (b.has("port")) { try { Store2.set("port", String.valueOf(b.getInt("port"))); } catch (Exception ignored) { } }
+            if (b.has("adminToken")) Store2.set("adminToken", b.optString("adminToken"));
+            res.send(200, "application/json; charset=utf-8", "{\"ok\":true}");
+            return;
+        }
+        if (path.equals("/setup") && "POST".equals(m)) {
+            JSONObject b = new JSONObject();
+            try { b = new JSONObject(req.bodyText()); } catch (Exception ignored) { }
+            String raw = b.optString("text", b.optString("authorization", ""));
+            String auth = Auth.extractBasic(raw);
+            String token = b.optString("token", "");
+            if (auth == null && !token.isEmpty()) auth = Auth.fromLogin(b.optString("account", ""), token, null);
+            if (auth != null) {
+                Store2.set("authorization", auth);
+                Map<String, String> p = Auth.splitBasic(auth);
+                if (p.containsKey("account")) Store2.set("account", p.get("account"));
+                res.send(200, "application/json; charset=utf-8", "{\"ok\":true}");
+            } else {
+                res.send(400, "application/json; charset=utf-8", "{\"error\":\"invalid token\"}");
+            }
+            return;
+        }
+        if (path.equals("/overlay") && "POST".equals(m)) {
+            openOverlay();
+            res.send(200, "application/json; charset=utf-8", "{\"ok\":true}");
+            return;
+        }
+        if (path.equals("/battery") && "POST".equals(m)) {
+            openBattery();
+            res.send(200, "application/json; charset=utf-8", "{\"ok\":true}");
+            return;
+        }
+        if (path.equals("/copy") && "POST".equals(m)) {
+            try {
+                android.content.ClipboardManager cm = (android.content.ClipboardManager)
+                        appCtx.getSystemService(Context.CLIPBOARD_SERVICE);
+                cm.setPrimaryClip(android.content.ClipData.newPlainText("mcproxy", req.bodyText()));
+                res.send(200, "application/json; charset=utf-8", "{\"ok\":true}");
+            } catch (Exception e) {
+                res.send(200, "application/json; charset=utf-8", "{\"ok\":false}");
+            }
+            return;
+        }
+        res.send(404, "application/json; charset=utf-8", "{\"error\":\"not found\"}");
+    }
+
+    private static void openOverlay() {
+        try {
+            android.content.Intent i = new android.content.Intent(
+                    android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                    android.net.Uri.parse("package:" + appCtx.getPackageName()));
+            i.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
+            appCtx.startActivity(i);
+        } catch (Exception e) {
+            try {
+                android.content.Intent i = new android.content.Intent(
+                        android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                        android.net.Uri.parse("package:" + appCtx.getPackageName()));
+                i.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
+                appCtx.startActivity(i);
+            } catch (Exception ignored) { }
+        }
+    }
+
+    private static void openBattery() {
+        try {
+            if (android.os.Build.VERSION.SDK_INT >= 23) {
+                android.content.Intent i = new android.content.Intent(
+                        android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                        android.net.Uri.parse("package:" + appCtx.getPackageName()));
+                i.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
+                appCtx.startActivity(i);
+                return;
+            }
+        } catch (Exception ignored) { }
+        try {
+            android.content.Intent i = new android.content.Intent(
+                    android.provider.Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS);
+            i.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
+            appCtx.startActivity(i);
+        } catch (Exception ignored) { }
     }
 
     private static boolean canOverlay(Context c) {
@@ -153,24 +167,5 @@ public final class UiServer {
     private static String mask(String k) {
         if (k == null || k.isEmpty()) return "";
         return k.length() <= 8 ? k.substring(0, 1) + "***" : k.substring(0, 4) + "…" + k.substring(k.length() - 4);
-    }
-
-    private static String readText(HttpExchange ex) {
-        try {
-            InputStream is = ex.getRequestBody();
-            ByteArrayOutputStream bo = new ByteArrayOutputStream();
-            byte[] buf = new byte[4096];
-            int n;
-            while ((n = is.read(buf)) > 0) bo.write(buf, 0, n);
-            return new String(bo.toByteArray(), "UTF-8");
-        } catch (Exception e) { return ""; }
-    }
-
-    private static void send(HttpExchange ex, int code, String type, String body) throws IOException {
-        byte[] b = body == null ? new byte[0] : body.getBytes(StandardCharsets.UTF_8);
-        ex.getResponseHeaders().set("Content-Type", type);
-        ex.getResponseHeaders().set("Access-Control-Allow-Origin", "*");
-        ex.sendResponseHeaders(code, b.length);
-        try (OutputStream os = ex.getResponseBody()) { os.write(b); }
     }
 }
